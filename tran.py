@@ -118,37 +118,60 @@ def poll_transcription_status(transcript_id, max_wait_time=300, poll_interval=2)
 
 
 def analyze_mood(text):
-    """Analyze mood from transcribed text using OpenAI"""
+    """Analyze mood from transcribed text using OpenAI with graceful local classifier fallback"""
     if not text or text.strip() == '':
-        return "neutral"
+        return "relaxed"
+    
+    t = text.lower()
+    keywords = {
+        "happy": ["happy", "joy", "great", "awesome", "cheerful", "sunny", "celebrate", "fun", "glad", "smile", "upbeat", "good"],
+        "energetic": ["energetic", "hype", "pumped", "workout", "gym", "run", "fast", "party", "dance", "electronic", "rage", "power"],
+        "calm": ["calm", "peace", "peaceful", "quiet", "serene", "meditation", "soothing", "soft", "gentle", "chill"],
+        "relaxed": ["relax", "chill", "coffee", "cozy", "easy", "evening", "slow", "rest", "unwind", "mellow"],
+        "sad": ["sad", "depressed", "cry", "tears", "lonely", "down", "heartbreak", "miss", "grief", "gloomy", "melancholy"],
+        "stressed": ["stress", "anxious", "overwhelmed", "deadline", "busy", "pressure", "tired", "exhausted", "burnout"],
+        "confident": ["confident", "boss", "unstoppable", "strong", "win", "success", "ambitious", "proud"],
+        "romantic": ["love", "romance", "crush", "date", "sweetheart", "kiss", "passion", "sensual", "heart"],
+        "focus": ["focus", "study", "code", "work", "read", "concentrate", "lofi", "ambient", "brain"],
+        "nostalgic": ["nostalgia", "memories", "throwback", "retro", "old times", "vintage", "childhood"]
+    }
     
     system_prompt = """You are an expert mood analyzer. Analyze the emotional tone and sentiment of the given text.
     
     Respond with exactly ONE word from this list:
     happy, sad, angry, excited, calm, anxious, stressed, relaxed, energetic, tired, confused, confident, frustrated, hopeful, disappointed, grateful, worried, content, overwhelmed, peaceful
     
-    If the text is unclear or neutral, respond with 'neutral'."""
+    If the text is unclear or neutral, respond with 'relaxed'."""
     
     user_prompt = f"Analyze the mood of this text: '{text}'"
     
-    try:
-        response = openai_client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            max_tokens=50,
-            temperature=0.3
-        )
-        
-        mood = response.choices[0].message.content.strip().lower()
-        logger.info(f"Detected mood: {mood}")
-        return mood
-        
-    except Exception as e:
-        logger.error(f"Mood analysis failed: {e}")
-        raise MoodAnalysisError(f"Failed to analyze mood: {str(e)}")
+    if openai_client:
+        try:
+            response = openai_client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                max_tokens=20,
+                temperature=0.3
+            )
+            
+            mood = response.choices[0].message.content.strip().lower()
+            logger.info(f"Detected mood via OpenAI: {mood}")
+            return mood
+            
+        except Exception as e:
+            logger.warning(f"OpenAI mood analysis failed ({e}). Using local classifier fallback.")
+    
+    # Local fallback
+    for m, words in keywords.items():
+        if any(w in t for w in words):
+            logger.info(f"Detected mood via local classifier: {m}")
+            return m
+            
+    return "relaxed"
+
 
 
 @tran.route("/analyze-voice", methods=["POST"])
