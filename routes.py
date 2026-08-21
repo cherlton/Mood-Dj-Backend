@@ -48,7 +48,7 @@ def get_spotify_token():
             timeout=10
         )
         if response.status_code != 200:
-            err_msg = f"Spotify Token Request Failed ({response.status_code}): {response.text}"
+            err_msg = f"Spotify Tok Request Failed ({response.status_code}): {response.text}"
             logger.error(err_msg)
             return None, err_msg
 
