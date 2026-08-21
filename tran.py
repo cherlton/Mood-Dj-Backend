@@ -2,7 +2,6 @@ from flask import Blueprint, request, jsonify
 import os
 import requests
 import time
-from openai import OpenAI
 from dotenv import load_dotenv
 import logging
 
@@ -16,16 +15,12 @@ load_dotenv()
 # Create blueprint
 tran = Blueprint("tran", __name__)
 
-# Initialize OpenAI client
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-
 # AssemblyAI configuration
 ASSEMBLYAI_API_KEY = os.getenv("ASSEMBLYAI_API_KEY")
 ASSEMBLYAI_BASE_URL = "https://api.assemblyai.com/v2"
 UPLOAD_ENDPOINT = f"{ASSEMBLYAI_BASE_URL}/upload"
 TRANSCRIPT_ENDPOINT = f"{ASSEMBLYAI_BASE_URL}/transcript"
 
-# Request headers
 ASSEMBLYAI_HEADERS = {
     "authorization": ASSEMBLYAI_API_KEY,
     "content-type": "application/json"
@@ -38,11 +33,6 @@ UPLOAD_HEADERS = {
 
 class TranscriptionError(Exception):
     """Custom exception for transcription errors"""
-    pass
-
-
-class MoodAnalysisError(Exception):
-    """Custom exception for mood analysis errors"""
     pass
 
 
@@ -117,68 +107,56 @@ def poll_transcription_status(transcript_id, max_wait_time=300, poll_interval=2)
     raise TranscriptionError("Transcription timeout - process took too long")
 
 
-def analyze_mood(text):
-    """Analyze mood from transcribed text using OpenAI with graceful local classifier fallback"""
-    if not text or text.strip() == '':
+def analyze_mood_with_gemini(text: str) -> str:
+    """Analyze mood and emotional tone using Google Gemini AI"""
+    if not text or not text.strip():
         return "relaxed"
     
-    t = text.lower()
-    keywords = {
-        "happy": ["happy", "joy", "great", "awesome", "cheerful", "sunny", "celebrate", "fun", "glad", "smile", "upbeat", "good"],
-        "energetic": ["energetic", "hype", "pumped", "workout", "gym", "run", "fast", "party", "dance", "electronic", "rage", "power"],
-        "calm": ["calm", "peace", "peaceful", "quiet", "serene", "meditation", "soothing", "soft", "gentle", "chill"],
-        "relaxed": ["relax", "chill", "coffee", "cozy", "easy", "evening", "slow", "rest", "unwind", "mellow"],
-        "sad": ["sad", "depressed", "cry", "tears", "lonely", "down", "heartbreak", "miss", "grief", "gloomy", "melancholy"],
-        "stressed": ["stress", "anxious", "overwhelmed", "deadline", "busy", "pressure", "tired", "exhausted", "burnout"],
-        "confident": ["confident", "boss", "unstoppable", "strong", "win", "success", "ambitious", "proud"],
-        "romantic": ["love", "romance", "crush", "date", "sweetheart", "kiss", "passion", "sensual", "heart"],
-        "focus": ["focus", "study", "code", "work", "read", "concentrate", "lofi", "ambient", "brain"],
-        "nostalgic": ["nostalgia", "memories", "throwback", "retro", "old times", "vintage", "childhood"]
-    }
-    
-    system_prompt = """You are an expert mood analyzer. Analyze the emotional tone and sentiment of the given text.
-    
-    Respond with exactly ONE word from this list:
-    happy, sad, angry, excited, calm, anxious, stressed, relaxed, energetic, tired, confused, confident, frustrated, hopeful, disappointed, grateful, worried, content, overwhelmed, peaceful
-    
-    If the text is unclear or neutral, respond with 'relaxed'."""
-    
-    user_prompt = f"Analyze the mood of this text: '{text}'"
-    
-    if openai_client:
-        try:
-            response = openai_client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                max_tokens=20,
-                temperature=0.3
-            )
-            
-            mood = response.choices[0].message.content.strip().lower()
-            logger.info(f"Detected mood via OpenAI: {mood}")
-            return mood
-            
-        except Exception as e:
-            logger.warning(f"OpenAI mood analysis failed ({e}). Using local classifier fallback.")
-    
-    # Local fallback
-    for m, words in keywords.items():
-        if any(w in t for w in words):
-            logger.info(f"Detected mood via local classifier: {m}")
-            return m
-            
-    return "relaxed"
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
 
+    if gemini_key:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={gemini_key}"
+            prompt = (
+                "You are an expert musical psychologist and AI DJ. "
+                "Analyze the emotional sentiment, tone, and feeling of this spoken transcription. "
+                "Convert it into the best 2 to 4 word musical genre or vibe search query for Spotify "
+                "(e.g., 'heartbreaking sad ballads', 'energetic gym trap', 'late night r&b slow jams', 'euphoric pop dance', 'peaceful ambient chill'). "
+                "Output ONLY the search query text with no explanation or quotes.\n\n"
+                f"Transcript: \"{text}\""
+            )
+            payload = {"contents": [{"parts": [{"text": prompt}]}]}
+            res = requests.post(url, json=payload, timeout=10)
+            if res.status_code == 200:
+                data = res.json()
+                candidates = data.get("candidates", [])
+                if candidates:
+                    text_out = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+                    if text_out:
+                        cleaned = text_out.replace('"', '').replace("'", "").replace('\n', ' ').strip()
+                        logger.info(f"Gemini voice analysis: '{text}' -> '{cleaned}'")
+                        return cleaned
+        except Exception as e:
+            logger.warning(f"Gemini voice mood analysis error: {e}")
+
+    t = text.lower()
+    if any(w in t for w in ["cry", "sad", "die", "building", "tears", "lonely", "hurt", "grief", "heartbreak", "down", "depressed"]):
+        return "sad acoustic heartbreak"
+    if any(w in t for w in ["hype", "pump", "workout", "gym", "rage", "party", "run", "fast", "trap"]):
+        return "energetic trap hype"
+    if any(w in t for w in ["relax", "chill", "coffee", "calm", "peace", "rest", "sleep"]):
+        return "calm ambient chill"
+    if any(w in t for w in ["happy", "joy", "smile", "great", "awesome", "celebrate", "dance", "good"]):
+        return "feel good happy pop"
+
+    return text
 
 
 @tran.route("/analyze-voice", methods=["POST"])
 def analyze_voice_mood():
-    """Main endpoint to transcribe audio and analyze mood"""
+    """Main endpoint to transcribe audio with AssemblyAI and analyze emotional tone with Gemini"""
     
-    # Validate request
     if "audio" not in request.files:
         return jsonify({
             "error": "No audio file provided",
@@ -193,11 +171,9 @@ def analyze_voice_mood():
             "message": "Please provide a valid audio file"
         }), 400
     
-    # Get optional parameters
     language = request.form.get('language', 'en')
     
     try:
-        # Read audio data
         audio_data = audio_file.read()
         
         if len(audio_data) == 0:
@@ -218,18 +194,16 @@ def analyze_voice_mood():
         
         # Step 3: Poll for completion
         transcription = poll_transcription_status(transcript_id)
-        logger.info(f"Transcription completed: {transcription[:100]}...")
+        logger.info(f"Transcription completed: '{transcription}'")
         
-        # Step 4: Analyze mood
-        mood = analyze_mood(transcription)
+        # Step 4: Analyze emotion and translate into music vibe via Gemini AI
+        detected_mood = analyze_mood_with_gemini(transcription)
         
-        # Return results
         return jsonify({
             "success": True,
             "transcription": transcription,
-            "mood": mood,
-            "language": language,
-            "audio_length_bytes": len(audio_data)
+            "mood": detected_mood,
+            "audio_size": len(audio_data)
         }), 200
         
     except TranscriptionError as e:
@@ -239,64 +213,9 @@ def analyze_voice_mood():
             "message": str(e)
         }), 500
         
-    except MoodAnalysisError as e:
-        logger.error(f"Mood analysis error: {e}")
-        return jsonify({
-            "error": "Mood analysis failed",
-            "message": str(e),
-            "transcription": transcription if 'transcription' in locals() else None
-        }), 500
-        
     except Exception as e:
-        logger.error(f"Unexpected error: {e}", exc_info=True)
+        logger.error(f"Unexpected error: {e}")
         return jsonify({
             "error": "Internal server error",
-            "message": "An unexpected error occurred"
+            "message": "An unexpected error occurred during processing"
         }), 500
-
-
-@tran.route("/health", methods=["GET"])
-def health_check():
-    """Health check endpoint"""
-    required_env_vars = ["OPENAI_API_KEY", "ASSEMBLYAI_API_KEY"]
-    missing_vars = [var for var in required_env_vars if not os.getenv(var)]
-    
-    if missing_vars:
-        return jsonify({
-            "status": "unhealthy",
-            "missing_environment_variables": missing_vars
-        }), 500
-    
-    return jsonify({
-        "status": "healthy",
-        "service": "Voice Mood Analysis API",
-        "endpoints": {
-            "POST /analyze-voice": "Upload audio file and get transcription + mood",
-            "GET /health": "Check service health"
-        }
-    }), 200
-
-
-# Usage example:
-"""
-To use this API:
-
-1. Start your Flask app with this blueprint registered
-2. Send POST request to /analyze-voice with:
-   - Form data containing 'audio' file
-   - Optional 'language' parameter (default: 'en')
-
-Example curl command:
-curl -X POST http://localhost:5000/analyze-voice \
-  -F "audio=@recording.wav" \
-  -F "language=en"
-
-Response:
-{
-  "success": true,
-  "transcription": "I'm feeling really happy today!",
-  "mood": "happy",
-  "language": "en",
-  "audio_length_bytes": 48000
-}
-"""
