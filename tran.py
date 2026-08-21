@@ -108,7 +108,7 @@ def poll_transcription_status(transcript_id, max_wait_time=300, poll_interval=2)
 
 
 def analyze_mood_with_gemini(text: str) -> str:
-    """Analyze mood and emotional tone using Google Gemini AI"""
+    """Analyze mood and emotional tone using Google Gemini AI, preserving artist names"""
     if not text or not text.strip():
         return "relaxed"
     
@@ -120,9 +120,10 @@ def analyze_mood_with_gemini(text: str) -> str:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={gemini_key}"
             prompt = (
                 "You are an expert musical psychologist and AI DJ. "
-                "Analyze the emotional sentiment, tone, and feeling of this spoken transcription. "
-                "Convert it into the best 2 to 4 word musical genre or vibe search query for Spotify "
-                "(e.g., 'heartbreaking sad ballads', 'energetic gym trap', 'late night r&b slow jams', 'euphoric pop dance', 'peaceful ambient chill'). "
+                "Analyze the user's spoken statement. "
+                "CRITICAL: If the user mentions a specific artist (e.g. 'Summer Walker', 'Tupac', '2Pac', 'Eminem', 'Drake', 'Taylor Swift', 'SZA', 'Kendrick Lamar'), "
+                "you MUST include the EXACT artist name followed by the emotion/vibe keyword (e.g. 'Summer Walker late night r&b', 'Tupac sad emotional', 'Eminem battle rap hype'). "
+                "If no artist is mentioned, output the best 2 to 4 word musical genre/emotion. "
                 "Output ONLY the search query text with no explanation or quotes.\n\n"
                 f"Transcript: \"{text}\""
             )
@@ -139,16 +140,6 @@ def analyze_mood_with_gemini(text: str) -> str:
                         return cleaned
         except Exception as e:
             logger.warning(f"Gemini voice mood analysis error: {e}")
-
-    t = text.lower()
-    if any(w in t for w in ["cry", "sad", "die", "building", "tears", "lonely", "hurt", "grief", "heartbreak", "down", "depressed"]):
-        return "sad acoustic heartbreak"
-    if any(w in t for w in ["hype", "pump", "workout", "gym", "rage", "party", "run", "fast", "trap"]):
-        return "energetic trap hype"
-    if any(w in t for w in ["relax", "chill", "coffee", "calm", "peace", "rest", "sleep"]):
-        return "calm ambient chill"
-    if any(w in t for w in ["happy", "joy", "smile", "great", "awesome", "celebrate", "dance", "good"]):
-        return "feel good happy pop"
 
     return text
 
